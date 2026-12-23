@@ -311,13 +311,15 @@ fun EditorScreen(
                 Modifier.fillMaxSize().pointerInput(model) {
                     detectTapGestures { pos ->
                         val m = model ?: return@detectTapGestures
-                        val cell = min(size.width / info.cols, size.height / info.rows)
+                        // Koon vaihdon aikana malli on vielä vanhasta koosta — älä osu.
+                        if (m.info != info) return@detectTapGestures
+                        val cell = min(size.width / m.info.cols, size.height / m.info.rows)
                         if (cell <= 0f) return@detectTapGestures
-                        val ox = (size.width - cell * info.cols) / 2f
-                        val oy = (size.height - cell * info.rows) / 2f
+                        val ox = (size.width - cell * m.info.cols) / 2f
+                        val oy = (size.height - cell * m.info.rows) / 2f
                         val c = ((pos.x - ox) / cell).toInt()
                         val r = ((pos.y - oy) / cell).toInt()
-                        if (r in 0 until info.rows && c in 0 until info.cols) {
+                        if (r in 0 until m.info.rows && c in 0 until m.info.cols) {
                             m.cycle(r, c)
                             editVersion++
                         }
@@ -326,10 +328,15 @@ fun EditorScreen(
             ) {
                 val e = gridEvidence ?: return@Canvas
                 val m = model ?: return@Canvas
-                val cell = min(size.width / info.cols, size.height / info.rows)
-                val ox = (size.width - cell * info.cols) / 2f
-                val oy = (size.height - cell * info.rows) / 2f
-                for (r in 0 until info.rows) for (c in 0 until info.cols) {
+                // Koon vaihto: evidenssi on hetken vanhasta koosta. Piirrä aina
+                // mallin OMILLA mitoilla äläkä uuden koon mitoilla (OOB-kaatuminen).
+                if (m.info != info || e.size != m.info.rows) return@Canvas
+                val rows = m.info.rows
+                val cols = m.info.cols
+                val cell = min(size.width / cols, size.height / rows)
+                val ox = (size.width - cell * cols) / 2f
+                val oy = (size.height - cell * rows) / 2f
+                for (r in 0 until rows) for (c in 0 until cols) {
                     val v = e[r][c]
                     val tl = Offset(ox + c * cell, oy + r * cell)
                     val sz = Size(cell, cell)
