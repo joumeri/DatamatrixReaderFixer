@@ -35,10 +35,15 @@ tools/  Python reference implementation used to generate and cross-check test ve
 
 Requirements: **Android Studio** (current stable), JDK 17+, Android SDK 36.
 
-1. Open this folder in Android Studio. It reads `gradle/wrapper/gradle-wrapper.properties` (Gradle 9.6.0).
-   Command line: run `gradle wrapper --gradle-version 9.6.0` once to create the wrapper jar, then use `./gradlew`.
-2. Core tests (no device needed): `./gradlew :core:test`
-3. App: `./gradlew :app:assembleDebug`, or run from Android Studio on a phone.
+The Gradle wrapper is included in the repo (`gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`),
+so no local Gradle installation is needed — the wrapper downloads Gradle 9.6.0 automatically on first run.
+
+1. Open this folder in Android Studio, or use the wrapper from the command line.
+2. Core tests (no device needed):
+   - Windows (PowerShell/cmd): `.\gradlew.bat :core:test`
+   - macOS/Linux: `./gradlew :core:test`
+3. App: `.\gradlew.bat :app:assembleDebug` (Windows) / `./gradlew :app:assembleDebug` (macOS/Linux),
+   or run from Android Studio on a phone.
 
 Versions are pinned in [`gradle/libs.versions.toml`](gradle/libs.versions.toml)
 (AGP 9.5.3, Kotlin 2.4.21, CameraX 1.7.0, ML Kit barcode-scanning 17.3.0, Compose Material3 1.5.0).
