@@ -1,5 +1,8 @@
 package fi.dmfixer.ui
 
+import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -8,8 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,6 +42,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import fi.dmfixer.core.Ecc200Encoder
 import fi.dmfixer.core.SymbolInfo
+import fi.dmfixer.scan.ResultExport
 import fi.dmfixer.vision.CandidateSearch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,7 +74,32 @@ fun CandidateDialog(
     var status by remember { mutableStateOf<String?>(null) }
     var matches by remember { mutableStateOf<List<CandidateSearch.Match>>(emptyList()) }
     var compareTarget by remember { mutableStateOf<CandidateSearch.Match?>(null) }
+    // Haussa käytetyt asetukset CSV:n otsikkoon (snapshot hakuhetkellä).
+    var searchParams by remember { mutableStateOf<SearchParams?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    fun currentCsv(): String? {
+        val p = searchParams ?: return null
+        val ev = evidence ?: return null
+        val q = "%.0f".format(CandidateSearch.evidenceQuality(ev.second, ev.first) * 100)
+        return ResultExport.buildCsv(
+            p.prefix, p.length, p.desc, p.charset, p.specialChars,
+            ev.first.name, q, p.total, matches,
+        )
+    }
+
+    val saveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val csv = currentCsv()
+        if (uri != null && csv != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
+            }.onSuccess { status = "Tallennettu ✓" }
+                .onFailure { status = "Tallennus epäonnistui: ${it.message}" }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -183,6 +214,18 @@ fun CandidateDialog(
                         searching = true
                         cancelled = false
                         matches = emptyList()
+                        searchParams = SearchParams(
+                            prefix, length,
+                            buildList {
+                                if (digits) add("numerot")
+                                if (upper) add("A-Z")
+                                if (lower) add("a-z")
+                                if (special) add("erikoismerkit")
+                            }.joinToString(", "),
+                            cs,
+                            if (special) specialChars else null,
+                            total,
+                        )
                         status = "Verrataan 0 / $total (0 %)…"
                         scope.launch {
                             val res = withContext(Dispatchers.Default) {
@@ -225,6 +268,31 @@ fun CandidateDialog(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
+                    }
+                }
+                // Vienti: tallenna käyttäjän valitsemaan paikkaan tai jaa liitteinä.
+                if (matches.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        Button(
+                            onClick = {
+                                val stamp = DateFormat.format("yyyyMMdd_HHmmss", System.currentTimeMillis())
+                                saveLauncher.launch("ehdokkaat_$stamp.csv")
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Tallenna CSV") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val csv = currentCsv() ?: return@Button
+                                val ev = evidence ?: return@Button
+                                runCatching {
+                                    ResultExport.shareResults(
+                                        context, csv, ev.second, matches.first(), ev.first,
+                                    )
+                                }.onFailure { status = "Jako epäonnistui: ${it.message}" }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Jaa") }
                     }
                 }
             }
@@ -276,6 +344,16 @@ fun CandidateDialog(
         )
     }
 }
+
+/** Haussa käytetyt asetukset CSV:n otsikkoon. */
+private data class SearchParams(
+    val prefix: String,
+    val length: Int,
+    val desc: String,
+    val charset: String,
+    val specialChars: String?,
+    val total: Long,
+)
 
 /**
  * Päällekkäisvertailu: putken näkemä evidenssi vs ehdokkaan enkoodattu kuvio.
