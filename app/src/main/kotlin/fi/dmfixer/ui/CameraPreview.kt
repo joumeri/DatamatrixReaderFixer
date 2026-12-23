@@ -1,8 +1,12 @@
 package fi.dmfixer.ui
 
+import android.hardware.camera2.CameraCharacteristics
 import android.util.Size
 import androidx.activity.ComponentActivity
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -55,10 +59,45 @@ import fi.dmfixer.vision.RepairPipeline
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.max
 
 /** Lukuikkuna "Kuva"-painalluksesta: tämän jälkeen pysäytetään ilman osumaa. */
 private const val READ_WINDOW_MS = 3000L
+
+/** Valittavissa oleva takakameran linssi (optinen "zoom"). */
+class LensOption(val label: String, val focalLength: Float, val cameraId: String)
+
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+private fun focalOf(info: CameraInfo): Float? =
+    Camera2Interop.getCameraCharacteristics(info)
+        .get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+        ?.firstOrNull()
+
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+private fun lensSelector(cameraId: String): CameraSelector =
+    Camera2Interop.getCameraSelectorFromCameraId(cameraId)
+
+/** Takalinssit polttovälineen; "1×" = oletuskameran polttoväli. */
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+private fun enumerateLenses(provider: ProcessCameraProvider): List<LensOption> {
+    val back = provider.availableCameraInfos.filter {
+        Camera2Interop.getCameraCharacteristics(it)
+            .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+    }
+    val mainFocal = CameraSelector.DEFAULT_BACK_CAMERA.filter(provider.availableCameraInfos)
+        .firstOrNull()?.let { focalOf(it) } ?: 5f
+    return back.mapNotNull { info ->
+        focalOf(info)?.let { f -> Triple(f, Camera2Interop.getCameraId(info), info) }
+    }
+        .distinctBy { it.first }
+        .sortedBy { it.first }
+        .map { (f, id, _) ->
+            val ratio = f / mainFocal
+            val label = if (abs(ratio - 1f) < 0.05f) "1×" else "%.1f×".format(ratio)
+            LensOption(label, f, id)
+        }
+}
 
 /** Pysäytetty ruutu: näyttökuva + lukutulokset (tyhjä lista = luku epäonnistui). */
 private class FrozenFrame(
@@ -96,6 +135,14 @@ fun CameraPreview(
     onRepairResult: (RepairPipeline.RepairResult) -> Unit = {},
     /** Korjaustilan kertynyt evidenssi (ehdokashaku). */
     onRepairEvidence: (SymbolInfo, Array<FloatArray>) -> Unit = { _, _ -> },
+    /** Valitun linssin polttoväli; null = oletuskamera. */
+    selectedLensFocal: Float? = null,
+    /** Digitaalinen zoom linssin sisällä (1 = ei zoomia). */
+    zoomRatio: Float = 1f,
+    /** Löydetyt takalinssit UI:ta varten. */
+    onLensesAvailable: (List<LensOption>) -> Unit = {},
+    /** Laitteen tukema zoom-alue valitulle kameralle. */
+    onZoomRange: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val previewView = remember {
@@ -127,8 +174,8 @@ fun CameraPreview(
         }
     }
 
-    // Koon vaihto korjaustilassa: uusi analyyseri (nollaa evidenssin), kamera bindataan uudelleen.
-    DisposableEffect(repairMode, showMode, repairSize) {
+    // Tilan/linssin vaihto: uusi analyyseri ja kameran bindaus valitulla linssillä.
+    DisposableEffect(repairMode, showMode, repairSize, selectedLensFocal) {
         frozen = null
         paused.set(false)
         val analysisExecutor = Executors.newSingleThreadExecutor()
@@ -204,8 +251,22 @@ fun CameraPreview(
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
                 .also { it.setAnalyzer(analysisExecutor, analyzer) }
+            // Linssit (optinen zoom): enumeroidaan ja valitaan käyttäjän linssi.
+            val lenses = runCatching { enumerateLenses(provider) }.getOrDefault(emptyList())
+            onLensesAvailable(lenses)
+            val chosen = lenses.firstOrNull { it.focalLength == selectedLensFocal }
+            val cameraSelector = chosen?.let {
+                runCatching { lensSelector(it.cameraId) }.getOrNull()
+            } ?: CameraSelector.DEFAULT_BACK_CAMERA
             provider.unbindAll()
-            camera = provider.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            val bound = runCatching {
+                provider.bindToLifecycle(activity, cameraSelector, preview, analysis)
+            }.getOrElse {
+                // Kaikki linssit eivät ole bindattavissa — varapolku oletuskameraan.
+                provider.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            }
+            camera = bound
+            bound.cameraInfo.zoomState.value?.let { onZoomRange(it.minZoomRatio, it.maxZoomRatio) }
         }, mainExecutor)
 
         onDispose {
@@ -217,6 +278,14 @@ fun CameraPreview(
 
     LaunchedEffect(camera, torchOn) {
         camera?.takeIf { it.cameraInfo.hasFlashUnit() }?.cameraControl?.enableTorch(torchOn)
+    }
+
+    // Digitaalinen zoom linssin sisällä, rajattuna laitteen tukemaan alueeseen.
+    LaunchedEffect(camera, zoomRatio) {
+        val c = camera ?: return@LaunchedEffect
+        val zs = c.cameraInfo.zoomState.value
+        val target = zoomRatio.coerceIn(zs?.minZoomRatio ?: 1f, zs?.maxZoomRatio ?: 1f)
+        c.cameraControl.setZoomRatio(target)
     }
 
     // "Muokkaa käsin": kaappaa nykyinen näyttökuva editoria varten.

@@ -22,12 +22,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +61,11 @@ fun ScannerScreen(activity: ComponentActivity, openCvReady: Boolean = true) {
     // Luku epäonnistui Näytä-tilassa: "Korjaa DataMatrix" tulee näkyviin.
     var captureFailed by remember { mutableStateOf(false) }
     var frozenBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    // Optinen linssinvalinta + digitaalinen zoom.
+    var lenses by remember { mutableStateOf<List<LensOption>>(emptyList()) }
+    var selectedLens by remember { mutableStateOf<Float?>(null) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var zoomRange by remember { mutableStateOf(1f to 1f) }
 
     fun addResults(results: List<ScanResult>) {
         for (r in results) {
@@ -98,6 +106,10 @@ fun ScannerScreen(activity: ComponentActivity, openCvReady: Boolean = true) {
                     captureRequested = capturing && showOn,
                     editorCaptureRequest = editorCapture,
                     onEditorCapture = { editorBitmap = it },
+                    selectedLensFocal = selectedLens,
+                    zoomRatio = zoomRatio,
+                    onLensesAvailable = { lenses = it },
+                    onZoomRange = { mn, mx -> zoomRange = mn to mx },
                     onResults = { addResults(it) },
                     // Näytä: lista näyttää vain pysäytetyn ruudun koodit. Tyhjä lista =
                     // luku epäonnistui → "Korjaa DataMatrix" -nappi näkyviin.
@@ -140,6 +152,40 @@ fun ScannerScreen(activity: ComponentActivity, openCvReady: Boolean = true) {
                         },
                     )
                     Text("  Näytä", style = MaterialTheme.typography.bodyMedium)
+                }
+                // Tyhjennä löydetyt koodit listasta.
+                TextButton(
+                    onClick = { history.clear() },
+                    enabled = history.isNotEmpty(),
+                ) { Text("Tyhjennä") }
+            }
+            // Linssinvalinta (optinen) + digitaalinen zoom.
+            if (lenses.size > 1 || zoomRange.second > zoomRange.first) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (l in lenses) {
+                        FilterChip(
+                            selected = selectedLens == l.focalLength ||
+                                (selectedLens == null && l.label == "1×"),
+                            onClick = {
+                                selectedLens = l.focalLength
+                                zoomRatio = 1f
+                            },
+                            label = { Text(l.label) },
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    if (zoomRange.second > zoomRange.first) {
+                        Slider(
+                            value = zoomRatio.coerceIn(zoomRange.first, zoomRange.second),
+                            onValueChange = { zoomRatio = it },
+                            valueRange = zoomRange.first..zoomRange.second,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("%.1f×".format(zoomRatio), style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             if (showOn) {
