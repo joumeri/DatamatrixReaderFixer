@@ -16,6 +16,8 @@ class DataMatrixRepairAnalyzer(
     private val onDecoded: (RepairPipeline.RepairResult) -> Unit,
     /** Käsin valittu symbolikoko; null = automaattinen haku. */
     forcedSize: SymbolInfo? = null,
+    /** Kertynyt evidenssi joka ruudulta (ehdokashakua varten). */
+    private val onEvidence: (SymbolInfo, Array<FloatArray>) -> Unit = { _, _ -> },
 ) : ImageAnalysis.Analyzer {
 
     private val pipeline = RepairPipeline().apply { this.forcedSize = forcedSize }
@@ -37,6 +39,7 @@ class DataMatrixRepairAnalyzer(
                     null
                 }
                 onProgress(pipeline.status)
+                pipeline.bestEvidence()?.let { (info, e) -> onEvidence(info, e) }
                 if (result != null && result.decode.text != lastText) {
                     lastText = result.decode.text
                     onDecoded(result)

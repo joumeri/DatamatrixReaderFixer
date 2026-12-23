@@ -54,10 +54,18 @@ import fi.dmfixer.vision.DataMatrixRepairAnalyzer
 import fi.dmfixer.vision.RepairPipeline
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
-/** Pysäytetty ruutu: näyttökuva + siihen piirretyt lukutulokset. */
-private class FrozenFrame(val bitmap: ImageBitmap, val detections: FrameDetections)
+/** Lukuikkuna "Kuva"-painalluksesta: tämän jälkeen pysäytetään ilman osumaa. */
+private const val READ_WINDOW_MS = 3000L
+
+/** Pysäytetty ruutu: näyttökuva + lukutulokset (tyhjä lista = luku epäonnistui). */
+private class FrozenFrame(
+    val bitmap: ImageBitmap,
+    val androidBitmap: android.graphics.Bitmap,
+    val detections: FrameDetections,
+)
 
 /**
  * CameraX-esikatselu + analyysi: normaalitilassa ML Kit, korjaustilassa
@@ -76,13 +84,18 @@ fun CameraPreview(
     captureRequested: Boolean = false,
     /** Korjaustila: käsin valittu symbolikoko; null = auto-haku. */
     repairSize: SymbolInfo? = null,
+    /** Kasvata laskuria → kaappaa nykyinen esikatseluruutu editoriin. */
+    editorCaptureRequest: Int = 0,
+    onEditorCapture: (android.graphics.Bitmap) -> Unit = {},
     onResults: (List<ScanResult>) -> Unit,
-    /** Näytä: kuva pysähtyi — nämä koodit luetiin tästä ruudusta (korvaa listan). */
-    onFrozenFrame: (List<ScanResult>) -> Unit = {},
+    /** Näytä: kuva pysähtyi. Tyhjä lista = luku epäonnistui → "Korjaa DataMatrix" esiin. */
+    onFrozenFrame: (List<ScanResult>, android.graphics.Bitmap) -> Unit = { _, _ -> },
     /** Näytä: käyttäjä kosketti jäädytettyä kuvaa — luku jatkuu, lista nollataan. */
     onResumeTap: () -> Unit = {},
     onRepairStatus: (RepairPipeline.Status) -> Unit = {},
     onRepairResult: (RepairPipeline.RepairResult) -> Unit = {},
+    /** Korjaustilan kertynyt evidenssi (ehdokashaku). */
+    onRepairEvidence: (SymbolInfo, Array<FloatArray>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val previewView = remember {
@@ -95,12 +108,22 @@ fun CameraPreview(
     val paused = remember { AtomicBoolean(false) }
     // Luetaan callbackissa ilman kameran uudelleenbindausta.
     val captureState = rememberUpdatedState(captureRequested)
+    // Lukuikkunan takaraja: jos koodia ei löydy tämän jälkeen, pysäytetään kuva
+    // ilman tuloksia ja tarjotaan manuaalista korjausta.
+    val captureDeadline = remember { AtomicLong(0) }
+    // Kuva-napin painallushetken ruutu: manuaalinen korjaus käyttää TÄTÄ kuvaa,
+    // ei lukuikkunan lopussa näkyvää (kamera/kohde ehtii liikkua).
+    val pendingCapture = remember { java.util.concurrent.atomic.AtomicReference<android.graphics.Bitmap?>(null) }
 
     // "Jatka" (tai Näytä pois): sulata kuva ja jatka lukemista.
     LaunchedEffect(captureRequested) {
-        if (!captureRequested) {
+        if (captureRequested) {
+            pendingCapture.set(previewView.bitmap)
+            captureDeadline.set(android.os.SystemClock.elapsedRealtime() + READ_WINDOW_MS)
+        } else {
             frozen = null
             paused.set(false)
+            pendingCapture.set(null)
         }
     }
 
@@ -116,6 +139,7 @@ fun CameraPreview(
                 onProgress = { s -> mainExecutor.execute { onRepairStatus(s) } },
                 onDecoded = { r -> mainExecutor.execute { onRepairResult(r) } },
                 forcedSize = repairSize,
+                onEvidence = { info, e -> mainExecutor.execute { onRepairEvidence(info, e) } },
             )
             closeAnalyzer = {}
         } else {
@@ -130,12 +154,31 @@ fun CameraPreview(
                                 val bmp = previewView.bitmap
                                 if (bmp != null) {
                                     paused.set(true)
-                                    frozen = FrozenFrame(bmp.asImageBitmap(), det)
-                                    onFrozenFrame(det.codes.map { it.toScanResult() })
+                                    frozen = FrozenFrame(bmp.asImageBitmap(), bmp, det)
+                                    onFrozenFrame(det.codes.map { it.toScanResult() }, bmp)
                                 }
                             }
                         } else {
                             onResults(det.codes.map { it.toScanResult() })
+                        }
+                    }
+                },
+                onNothing = {
+                    mainExecutor.execute {
+                        // Lukuikkuna umpeutui ilman osumaa: pysäytä kuva ja signaloi
+                        // epäonnistuminen (tyhjä lista) → "Korjaa DataMatrix" -nappi.
+                        if (showMode && captureState.value && frozen == null &&
+                            android.os.SystemClock.elapsedRealtime() > captureDeadline.get()
+                        ) {
+                            // Käytä painallushetken kuvaa — se on se mitä käyttäjä tähtäsi.
+                            val bmp = pendingCapture.get() ?: previewView.bitmap
+                            if (bmp != null) {
+                                paused.set(true)
+                                frozen = FrozenFrame(
+                                    bmp.asImageBitmap(), bmp, FrameDetections(emptyList(), 0, 0)
+                                )
+                                onFrozenFrame(emptyList(), bmp)
+                            }
                         }
                     }
                 },
@@ -176,6 +219,13 @@ fun CameraPreview(
         camera?.takeIf { it.cameraInfo.hasFlashUnit() }?.cameraControl?.enableTorch(torchOn)
     }
 
+    // "Muokkaa käsin": kaappaa nykyinen näyttökuva editoria varten.
+    LaunchedEffect(editorCaptureRequest) {
+        if (editorCaptureRequest > 0) {
+            previewView.bitmap?.let { onEditorCapture(it) }
+        }
+    }
+
     // clipToBounds: PreviewView suurentaa TextureViewin FILL_CENTER-katkaisuun;
     // ilman rajausta kuva vuotaa Compose-rajapinnan ulkopuolelle muiden rivien päälle.
     Box(modifier.clipToBounds()) {
@@ -206,6 +256,7 @@ private fun FrozenOverlay(frame: FrozenFrame, onResume: () -> Unit) {
         Canvas(Modifier.fillMaxSize()) {
             // Analyysikuva -> näytön koordinaatit: sama FILL_CENTER-katkaisu kuin esikatselussa.
             val det = frame.detections
+            if (det.imageWidth <= 0 || det.imageHeight <= 0) return@Canvas
             val scale = max(size.width / det.imageWidth, size.height / det.imageHeight)
             val dx = (size.width - det.imageWidth * scale) / 2f
             val dy = (size.height - det.imageHeight * scale) / 2f
@@ -239,8 +290,22 @@ private fun FrozenOverlay(frame: FrozenFrame, onResume: () -> Unit) {
                 drawText(measured, topLeft = Offset(tx + pad, ty + pad))
             }
         }
+        if (frame.detections.codes.isEmpty()) {
+            Text(
+                "Koodia ei voitu lukea",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.align(Alignment.Center)
+                    .background(Color(0xCCB71C1C), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
         Text(
-            "Jatka: paina Jatka tai kosketa kuvaa",
+            if (frame.detections.codes.isEmpty()) {
+                "Paina Korjaa DataMatrix tai Jatka"
+            } else {
+                "Jatka: paina Jatka tai kosketa kuvaa"
+            },
             color = Color.White,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)

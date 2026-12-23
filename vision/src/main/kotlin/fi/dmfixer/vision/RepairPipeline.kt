@@ -169,6 +169,16 @@ class RepairPipeline {
         status = Status(null, 0f, 0)
     }
 
+    /** Paras kertynyt evidenssi ehdokashakua varten: käsin valittu / lukittu koko ensin. */
+    fun bestEvidence(): Pair<SymbolInfo, Array<FloatArray>>? {
+        val preferred = forcedSize ?: locked
+        val acc = preferred?.let { accumulators[it.name] }
+            ?: accumulators.values.maxByOrNull { it.frames }
+            ?: return null
+        val e = acc.evidence() ?: return null
+        return acc.info to e
+    }
+
     private companion object {
         const val TAG = "RepairPipeline"
 

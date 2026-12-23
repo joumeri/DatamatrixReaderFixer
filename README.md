@@ -17,8 +17,8 @@ Related repositories:
 | 1 | Camera scanning of QR / barcodes / DataMatrix (CameraX + ML Kit), result history, copy | done, **tested on a device** (Sony Xperia) |
 | 2 | `core`: ECC 200 decoder/encoder, Reed-Solomon with erasures, placement, data decoding | done, **23 unit tests pass** |
 | 3 | `vision`: quad location, perspective correction, module sampling, multi-frame evidence (OpenCV) | done, **11 JVM + 9 device tests pass**; repair mode in the app |
-| 4 | Template fit against a candidate list for small / blurry / damaged codes | planned |
-| 5 | Manual module-grid editor with live Reed-Solomon feedback | planned |
+| 4 | Candidate search: prefix + length + charset → rank against accumulated evidence | done, **4 JVM tests pass**; "Ehdokkaat" in repair mode (direct-image template fit not ported) |
+| 5 | Manual module-grid editor with live Reed-Solomon feedback | done, **5 new JVM tests pass**; "Muokkaa käsin" in repair mode |
 | 6 | Settings, CSV export, release build | planned |
 
 QR codes and barcodes are read only; repairing them is out of scope for now.
@@ -35,10 +35,20 @@ app/    Android app (Jetpack Compose, CameraX, ML Kit Barcode Scanning + repair 
 tools/  Python reference implementation used to generate and cross-check test vectors.
 ```
 
-Repair mode ("Korjaa DataMatrix") uses the camera's luma plane; RGB channel selection is
-deliberately deferred. Note: OpenCV's native libraries grow the debug APK to ~158 MB
+**Usage flow:** "Näytä" mode + "Kuva" captures the frame at the press moment and annotates
+all readable codes on it. If nothing can be read within 3 s, the frame freezes and a
+**"Korjaa DataMatrix"** button appears — it opens the manual editor with that exact frame:
+pinch-zoom/pan the image, drag the four corners onto the code, pick the symbol size, tap
+modules to cycle auto → dark → light → unknown with live RS feedback. **"Ehdokkaat"** searches
+content candidates (known prefix + length + charset, up to 1 000 000 streamed with progress
+and cancel), ranks them by confidence-weighted similarity against the *current edited*
+evidence, and tapping a result opens an enlarged green/red overlap comparison (tap toggles
+the raw evidence view). "Hyväksy" accepts a decoded result into history.
+
+Note: OpenCV's native libraries grow the debug APK to ~158 MB
 (3 ABIs incl. x86_64 for emulators); release size will be handled with ABI splits /
-App Bundle in Phase 6 (~35 MB per device).
+App Bundle in Phase 6 (~35 MB per device). RGB channel selection is deliberately deferred;
+the pipeline uses the camera's luma plane.
 
 `core` is verified against:
 - a real photographed 20x20 code (`PCBA;200043-C;DAR;2635;0001`): decoded, and re-encoded bit for bit,
