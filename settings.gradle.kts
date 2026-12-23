@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "DataMatrixFixer"
-include(":app", ":core")
+include(":app", ":core", ":vision")

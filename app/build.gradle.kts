@@ -18,6 +18,11 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+
+        ndk {
+            // OpenCV:n natiivikirjastot vain näille arkkitehtuureille (APK-koko).
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
     }
 
     buildFeatures {
@@ -38,6 +43,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":vision"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

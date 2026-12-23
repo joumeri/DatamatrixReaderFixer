@@ -10,10 +10,11 @@ import com.google.mlkit.vision.common.InputImage
 
 /**
  * Lukee QR-, viivakoodi- ja DataMatrix-koodit ML Kitillä kameran kuvavirrasta.
- * Tulokset välitetään callbackille analyysisäikeessä.
+ * Palauttaa kaikki ruudusta löydetyt koodit sijainteineen (FrameDetections),
+ * jotta UI voi piirtää tekstit koodien päälle. Callbackit tulevat analyysisäikeessä.
  */
 class BarcodeAnalyzer(
-    private val onResults: (List<ScanResult>) -> Unit,
+    private val onFrame: (FrameDetections) -> Unit,
     /** Kutsutaan kun kuvasta ei löytynyt yhtään koodia. */
     private val onNothing: () -> Unit = {},
 ) : ImageAnalysis.Analyzer {
@@ -31,14 +32,19 @@ class BarcodeAnalyzer(
             imageProxy.close()
             return
         }
-        val input = InputImage.fromMediaImage(media, imageProxy.imageInfo.rotationDegrees)
+        val rotation = imageProxy.imageInfo.rotationDegrees
+        val input = InputImage.fromMediaImage(media, rotation)
+        // ML Kitin koordinaatit ovat pystyyn käännetyssä kuvassa.
+        val uprightW = if (rotation % 180 != 0) media.height else media.width
+        val uprightH = if (rotation % 180 != 0) media.width else media.height
         scanner.process(input)
             .addOnSuccessListener { codes ->
-                val results = codes.mapNotNull { b ->
+                val detected = codes.mapNotNull { b ->
                     val text = b.rawValue ?: b.displayValue ?: return@mapNotNull null
-                    ScanResult(formatName(b.format), text)
+                    DetectedCode(formatName(b.format), text, b.boundingBox, valueTypeName(b.valueType))
                 }
-                if (results.isEmpty()) onNothing() else onResults(results)
+                if (detected.isEmpty()) onNothing()
+                else onFrame(FrameDetections(detected, uprightW, uprightH))
             }
             .addOnCompleteListener { imageProxy.close() }
     }

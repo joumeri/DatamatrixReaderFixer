@@ -3,9 +3,11 @@ package fi.dmfixer
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,10 +26,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import fi.dmfixer.ui.ScannerScreen
+import org.opencv.android.OpenCVLoader
 
 class MainActivity : ComponentActivity() {
+
+    private var openCvReady = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        // Korjaustilan OpenCV-natiivikirjasto; jos ei onnistu, normaali luku toimii silti.
+        openCvReady = OpenCVLoader.initLocal()
+        if (!openCvReady) Log.w("MainActivity", "OpenCV:n alustus epäonnistui — korjaustila pois käytöstä")
         setContent { Root() }
     }
 
@@ -41,7 +51,7 @@ class MainActivity : ComponentActivity() {
         val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
 
         if (granted) {
-            ScannerScreen(this)
+            ScannerScreen(this, openCvReady)
         } else {
             MaterialTheme {
                 Column(
