@@ -1,6 +1,10 @@
 *.iml
 .gradle/
 /local.properties
+# Release-signeraus: avain ja salasanat EIVÄT koskaan repoon.
+keystore.properties
+*.jks
+*.keystore
 /.idea/
 .DS_Store
 /build/

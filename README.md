@@ -19,7 +19,7 @@ Related repositories:
 | 3 | `vision`: quad location, perspective correction, module sampling, multi-frame evidence (OpenCV) | done, **11 JVM + 9 device tests pass**; repair mode in the app |
 | 4 | Candidate search: prefix + length + charset → rank against accumulated evidence | done, **4 JVM tests pass**; "Ehdokkaat" in repair mode (direct-image template fit not ported) |
 | 5 | Manual module-grid editor with live Reed-Solomon feedback | done, **5 new JVM tests pass**; "Muokkaa käsin" in repair mode |
-| 6 | Settings, CSV export, release build | planned |
+| 6 | CSV export (done), release build (done); settings deliberately skipped as unnecessary | done, **signed release 40.5 MB (arm64)**, R8 + resource shrink + ABI splits |
 
 QR codes and barcodes are read only; repairing them is out of scope for now.
 
@@ -73,6 +73,14 @@ so no local Gradle installation is needed — the wrapper downloads Gradle 9.6.0
 4. Vision pipeline tests (phone connected): `.\gradlew.bat :vision:connectedDebugAndroidTest`
    — synthetic codes rendered with the core encoder, distorted with OpenCV
    (perspective, blur, noise, damage, inversion), decoded through the full pipeline.
+5. Release (signed, R8 minified, per-ABI APKs): `.\gradlew.bat :app:assembleRelease`
+   → `app/build/outputs/apk/release/app-arm64-v8a-release.apk` (~40 MB).
+   Play bundle: `.\gradlew.bat :app:bundleRelease -PnoSplits` (AAB can't use ABI splits).
+
+> **Signing:** the release keystore lives OUTSIDE the repo
+> (`../dmfixer-release.jks`) with credentials in `keystore.properties` (gitignored).
+> **Back up both** — losing the keystore means no more updates to the installed app.
+> Without `keystore.properties` the release build falls back to unsigned.
 
 Versions are pinned in [`gradle/libs.versions.toml`](gradle/libs.versions.toml)
 (AGP 9.5.3, Kotlin 2.4.21, CameraX 1.7.0, ML Kit barcode-scanning 17.3.0, Compose Material3 1.5.0).
