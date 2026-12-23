@@ -14,7 +14,7 @@ Related repositories:
 
 | Phase | Content | State |
 |---|---|---|
-| 1 | Camera scanning of QR / barcodes / DataMatrix (CameraX + ML Kit), result history, copy | debug APK builds, **not yet tested on a device** |
+| 1 | Camera scanning of QR / barcodes / DataMatrix (CameraX + ML Kit), result history, copy | done, **tested on a device** (Sony Xperia) |
 | 2 | `core`: ECC 200 decoder/encoder, Reed-Solomon with erasures, placement, data decoding | done, **23 unit tests pass** |
 | 3 | `vision`: perspective correction, channel selection, module sampling (OpenCV) | planned |
 | 4 | Template fit against a candidate list for small / blurry / damaged codes | planned |
